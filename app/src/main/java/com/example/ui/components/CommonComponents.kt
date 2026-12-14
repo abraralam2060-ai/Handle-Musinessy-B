@@ -82,8 +82,11 @@ fun SidebarDrawerContent(
     org: OrganizationEntity,
     currentDestination: AppDestination,
     pendingCbmsCount: Int,
+    currentVersion: String = "1.0.4",
+    hasUpdate: Boolean = false,
     onSelectDestination: (AppDestination) -> Unit,
     onSwitchOrganization: () -> Unit,
+    onCheckForUpdates: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -244,6 +247,39 @@ fun SidebarDrawerContent(
                 Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Switch organization", style = MaterialTheme.typography.labelLarge)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onCheckForUpdates() }
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .testTag("drawer_check_updates_row"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Update,
+                        contentDescription = "Check for updates",
+                        tint = if (hasUpdate) AmberDue else Color(0xFF94A3B8),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "v$currentVersion · Check for updates",
+                        color = Color(0xFFCBD5E1),
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+                if (hasUpdate) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(AmberDue)
+                    )
+                }
             }
         }
     }

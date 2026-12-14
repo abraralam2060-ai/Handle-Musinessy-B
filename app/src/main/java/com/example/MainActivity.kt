@@ -18,6 +18,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.BsCalendar
 import com.example.data.BillType
 import com.example.ui.*
+import com.example.ui.components.CheckForUpdateDialog
 import com.example.ui.components.SidebarDrawerContent
 import com.example.ui.components.destinationIcon
 import com.example.ui.screens.*
@@ -48,6 +49,8 @@ fun IrdBillingApp(vm: AppViewModel = viewModel()) {
     val backups by vm.backups.collectAsStateWithLifecycle()
     val toastMsg by vm.toastMessage.collectAsStateWithLifecycle()
     val previewReceipt by vm.previewReceiptBillId.collectAsStateWithLifecycle()
+    val updateState by vm.updateState.collectAsStateWithLifecycle()
+    val showUpdateDialog by vm.showUpdateDialog.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -113,6 +116,11 @@ fun IrdBillingApp(vm: AppViewModel = viewModel()) {
                                 }
                             },
                             actions = {
+                                if (updateState.hasUpdate) {
+                                    IconButton(onClick = { vm.openUpdateDialog() }) {
+                                        Icon(Icons.Filled.SystemUpdate, contentDescription = "Update available", tint = AmberDue)
+                                    }
+                                }
                                 if (currentOrgData.pendingCbmsCount > 0) {
                                     IconButton(onClick = { vm.syncCbmsNow(currentOrgData.org) }) {
                                         Icon(Icons.Filled.CloudUpload, contentDescription = "Sync CBMS")
@@ -321,11 +329,18 @@ fun IrdBillingApp(vm: AppViewModel = viewModel()) {
                             AppDestination.SETTINGS -> SettingsScreen(
                                 data = currentOrgData,
                                 backups = backups,
+                                updateState = updateState,
                                 onUpdateOrg = { o, msg -> vm.updateOrganization(o, msg) },
                                 onSyncCbmsNow = { vm.syncCbmsNow(it) },
                                 onCreateBackup = { vm.createManualBackup() },
                                 onRestoreBackup = { vm.restoreFromSaved(it) },
-                                onRestoreUri = { vm.restoreFromUri(it) }
+                                onRestoreUri = { vm.restoreFromUri(it) },
+                                onCheckForUpdates = { vm.checkForUpdates(showDialog = false, simulateNewVersion = it) },
+                                onDownloadUpdate = { vm.startDownloadUpdate() },
+                                onInstallUpdate = { vm.applyInstalledUpdate() },
+                                onToggleAutoCheck = { vm.toggleAutoUpdateCheck(it) },
+                                onToggleWifiOnly = { vm.toggleWifiOnly(it) },
+                                onSetChannel = { vm.setUpdateChannel(it) }
                             )
                         }
                     }
@@ -339,8 +354,11 @@ fun IrdBillingApp(vm: AppViewModel = viewModel()) {
                     org = currentOrgData.org,
                     currentDestination = currentDest,
                     pendingCbmsCount = currentOrgData.pendingCbmsCount,
+                    currentVersion = updateState.currentVersionName,
+                    hasUpdate = updateState.hasUpdate,
                     onSelectDestination = { vm.navigate(it) },
-                    onSwitchOrganization = { vm.openOrganizationSwitcher() }
+                    onSwitchOrganization = { vm.openOrganizationSwitcher() },
+                    onCheckForUpdates = { vm.openUpdateDialog() }
                 )
                 mainContent(Modifier.weight(1f).fillMaxHeight())
             }
@@ -352,6 +370,8 @@ fun IrdBillingApp(vm: AppViewModel = viewModel()) {
                         org = currentOrgData.org,
                         currentDestination = currentDest,
                         pendingCbmsCount = currentOrgData.pendingCbmsCount,
+                        currentVersion = updateState.currentVersionName,
+                        hasUpdate = updateState.hasUpdate,
                         onSelectDestination = {
                             vm.navigate(it)
                             scope.launch { drawerState.close() }
@@ -359,6 +379,10 @@ fun IrdBillingApp(vm: AppViewModel = viewModel()) {
                         onSwitchOrganization = {
                             scope.launch { drawerState.close() }
                             vm.openOrganizationSwitcher()
+                        },
+                        onCheckForUpdates = {
+                            scope.launch { drawerState.close() }
+                            vm.openUpdateDialog()
                         }
                     )
                 }
@@ -379,5 +403,17 @@ fun IrdBillingApp(vm: AppViewModel = viewModel()) {
                 onDismiss = { vm.closeReceiptPreview() }
             )
         }
+    }
+
+    // App Update Dialog (Triggered from Settings, Sidebar Drawer, or Top Bar)
+    if (showUpdateDialog) {
+        CheckForUpdateDialog(
+            state = updateState,
+            onDismiss = { vm.dismissUpdateDialog() },
+            onCheckAgain = { vm.checkForUpdates(showDialog = true, simulateNewVersion = false) },
+            onSimulateUpdate = { vm.checkForUpdates(showDialog = true, simulateNewVersion = true) },
+            onDownload = { vm.startDownloadUpdate() },
+            onInstall = { vm.applyInstalledUpdate() }
+        )
     }
 }

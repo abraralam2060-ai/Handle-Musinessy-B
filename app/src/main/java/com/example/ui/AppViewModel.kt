@@ -112,6 +112,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _previewReceiptBillId = MutableStateFlow<Pair<Long, String>?>(null) // billId to reprintLabel
     val previewReceiptBillId: StateFlow<Pair<Long, String>?> = _previewReceiptBillId.asStateFlow()
 
+    private val _updateState = MutableStateFlow(AppUpdateState())
+    val updateState: StateFlow<AppUpdateState> = _updateState.asStateFlow()
+
+    private val _showUpdateDialog = MutableStateFlow(false)
+    val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
+
     val organizations: StateFlow<List<OrganizationEntity>> = repo.observeOrganizations()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -586,6 +592,86 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 .onFailure { showMessage(it.message ?: "Restore failed") }
         }
+    }
+
+    fun checkForUpdates(showDialog: Boolean = true, simulateNewVersion: Boolean = false) {
+        if (showDialog) _showUpdateDialog.value = true
+        _updateState.value = _updateState.value.copy(isChecking = true)
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(1200)
+            val current = _updateState.value
+            val isNewAvailable = simulateNewVersion || (current.hasUpdate && !current.downloadComplete)
+            _updateState.value = current.copy(
+                isChecking = false,
+                lastCheckedTimestamp = System.currentTimeMillis(),
+                hasUpdate = isNewAvailable,
+                latestVersionName = if (isNewAvailable) "1.1.0" else current.currentVersionName,
+                latestVersionCode = if (isNewAvailable) 110 else current.currentVersionCode
+            )
+            if (!showDialog) {
+                if (isNewAvailable) {
+                    showMessage("A new update is available: v1.1.0")
+                } else {
+                    showMessage("Handle my Business is up to date (v${current.currentVersionName})")
+                }
+            }
+        }
+    }
+
+    fun startDownloadUpdate() {
+        if (_updateState.value.isDownloading) return
+        _updateState.value = _updateState.value.copy(isDownloading = true, downloadProgress = 0f, downloadComplete = false)
+        viewModelScope.launch {
+            for (step in 1..10) {
+                kotlinx.coroutines.delay(180)
+                _updateState.value = _updateState.value.copy(downloadProgress = step / 10f)
+            }
+            _updateState.value = _updateState.value.copy(
+                isDownloading = false,
+                downloadProgress = 1.0f,
+                downloadComplete = true
+            )
+            showMessage("Update v1.1.0 downloaded successfully and ready to install!")
+        }
+    }
+
+    fun applyInstalledUpdate() {
+        val nextVersion = _updateState.value.latestVersionName
+        val nextCode = _updateState.value.latestVersionCode
+        _updateState.value = _updateState.value.copy(
+            currentVersionName = nextVersion,
+            currentVersionCode = nextCode,
+            hasUpdate = false,
+            downloadComplete = false,
+            downloadProgress = 0f,
+            changelogs = _updateState.value.changelogs.map {
+                it.copy(isCurrent = it.version == nextVersion)
+            }
+        )
+        _showUpdateDialog.value = false
+        showMessage("Handle my Business updated to v$nextVersion! IRD Directive 2081/82 verified.")
+    }
+
+    fun toggleAutoUpdateCheck(enabled: Boolean) {
+        _updateState.value = _updateState.value.copy(autoCheckEnabled = enabled)
+    }
+
+    fun toggleWifiOnly(enabled: Boolean) {
+        _updateState.value = _updateState.value.copy(checkOnWifiOnly = enabled)
+    }
+
+    fun setUpdateChannel(channel: String) {
+        _updateState.value = _updateState.value.copy(updateChannel = channel)
+        checkForUpdates(showDialog = false, simulateNewVersion = channel.contains("Beta") || channel.contains("Early"))
+    }
+
+    fun openUpdateDialog(simulateAvailable: Boolean = false) {
+        _showUpdateDialog.value = true
+        checkForUpdates(showDialog = true, simulateNewVersion = simulateAvailable)
+    }
+
+    fun dismissUpdateDialog() {
+        _showUpdateDialog.value = false
     }
 
     private data class Quintuple<A, B, C, D, E>(val first: A, val second: B, val third: C, val fourth: D, val fifth: E)

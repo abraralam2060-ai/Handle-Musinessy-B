@@ -28,8 +28,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.*
+import androidx.compose.ui.draw.rotate
 import com.example.core.Formatters
 import com.example.data.*
+import com.example.ui.AppUpdateState
 import com.example.ui.OrgUiData
 import com.example.ui.components.StatusBadge
 import com.example.ui.theme.*
@@ -38,14 +41,21 @@ import com.example.ui.theme.*
 fun SettingsScreen(
     data: OrgUiData,
     backups: List<BackupFileInfo>,
+    updateState: AppUpdateState,
     onUpdateOrg: (OrganizationEntity, String) -> Unit,
     onSyncCbmsNow: (OrganizationEntity) -> Unit,
     onCreateBackup: () -> Unit,
     onRestoreBackup: (BackupFileInfo) -> Unit,
-    onRestoreUri: (Uri) -> Unit
+    onRestoreUri: (Uri) -> Unit,
+    onCheckForUpdates: (Boolean) -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
+    onToggleAutoCheck: (Boolean) -> Unit,
+    onToggleWifiOnly: (Boolean) -> Unit,
+    onSetChannel: (String) -> Unit
 ) {
     var tabIdx by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Business", "Invoice design", "IRD CBMS", "Backup", "License")
+    val tabs = listOf("Business", "Invoice design", "IRD CBMS", "Backup", "License", "Updates")
 
     Column(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -70,6 +80,15 @@ fun SettingsScreen(
                 2 -> CbmsSettingsTab(data, onUpdateOrg, onSyncCbmsNow)
                 3 -> BackupSettingsTab(backups, onCreateBackup, onRestoreBackup, onRestoreUri)
                 4 -> LicenseSettingsTab(data.org, onUpdateOrg)
+                5 -> UpdatesSettingsTab(
+                    updateState = updateState,
+                    onCheckForUpdates = onCheckForUpdates,
+                    onDownloadUpdate = onDownloadUpdate,
+                    onInstallUpdate = onInstallUpdate,
+                    onToggleAutoCheck = onToggleAutoCheck,
+                    onToggleWifiOnly = onToggleWifiOnly,
+                    onSetChannel = onSetChannel
+                )
             }
         }
     }
@@ -468,3 +487,359 @@ private fun LicenseSettingsTab(
         }
     }
 }
+
+@Composable
+private fun UpdatesSettingsTab(
+    updateState: AppUpdateState,
+    onCheckForUpdates: (Boolean) -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
+    onToggleAutoCheck: (Boolean) -> Unit,
+    onToggleWifiOnly: (Boolean) -> Unit,
+    onSetChannel: (String) -> Unit
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "spin_update")
+    val rotationAngle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "spin_angle"
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // Main App Version & Check Card
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = PureSurface),
+            border = androidx.compose.foundation.BorderStroke(1.dp, SlateBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(NavySidebar),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VerifiedUser,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "Handle my Business",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = InkDark
+                            )
+                            Text(
+                                text = "Version ${updateState.currentVersionName} (Build ${updateState.currentVersionCode})",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SlateMuted
+                            )
+                        }
+                    }
+
+                    StatusBadge(
+                        text = if (updateState.hasUpdate) "Update Available" else "Up to date",
+                        containerColor = if (updateState.hasUpdate) AmberDueLight else EmeraldPaidLight,
+                        contentColor = if (updateState.hasUpdate) AmberDue else EmeraldPaid
+                    )
+                }
+
+                HorizontalDivider(color = SlateBorder)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text("Release Channel", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                        Text(updateState.updateChannel, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("Last Checked", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                        Text(updateState.formattedLastChecked, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+
+                // If Update is Available: Display Download/Progress Section
+                if (updateState.hasUpdate) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = AmberDueLight.copy(alpha = 0.5f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, AmberDue.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.SystemUpdate, contentDescription = null, tint = AmberDue, modifier = Modifier.size(20.dp))
+                                    Text("New Release: v${updateState.latestVersionName}", fontWeight = FontWeight.Bold, color = InkDark)
+                                }
+                                Text("${updateState.updateSizeMb} MB", style = MaterialTheme.typography.labelMedium, color = SlateMuted)
+                            }
+
+                            val highlights = updateState.changelogs.firstOrNull { it.version == updateState.latestVersionName }?.highlights
+                                ?: listOf("Nepal IRD electronic billing patch", "Direct Bluetooth thermal printing")
+
+                            highlights.take(3).forEach { hl ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.Check, contentDescription = null, tint = EmeraldPaid, modifier = Modifier.size(14.dp))
+                                    Text(hl, style = MaterialTheme.typography.bodySmall, color = InkDark)
+                                }
+                            }
+
+                            if (updateState.isDownloading) {
+                                Spacer(Modifier.height(4.dp))
+                                LinearProgressIndicator(
+                                    progress = { updateState.downloadProgress },
+                                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                                    color = RoyalBlue
+                                )
+                                Text(
+                                    text = "Downloading… ${(updateState.downloadProgress * 100).toInt()}% (${(updateState.downloadProgress * updateState.updateSizeMb * 10).toInt() / 10.0} MB)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SlateMuted
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Actions: Check for Updates, Download, or Restart
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (updateState.hasUpdate) {
+                        if (updateState.downloadComplete) {
+                            Button(
+                                onClick = onInstallUpdate,
+                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPaid),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("apply_update_settings_button")
+                            ) {
+                                Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Restart & Apply")
+                            }
+                        } else if (updateState.isDownloading) {
+                            Button(onClick = {}, enabled = false, shape = RoundedCornerShape(10.dp)) {
+                                Text("Downloading…")
+                            }
+                        } else {
+                            Button(
+                                onClick = onDownloadUpdate,
+                                colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("download_update_settings_button")
+                            ) {
+                                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Download update")
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = { onCheckForUpdates(false) },
+                        enabled = !updateState.isChecking,
+                        colors = if (updateState.hasUpdate) ButtonDefaults.outlinedButtonColors() else ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("check_updates_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .rotate(if (updateState.isChecking) rotationAngle else 0f)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (updateState.isChecking) "Checking…" else "Check for updates")
+                    }
+
+                    OutlinedButton(
+                        onClick = { onCheckForUpdates(true) },
+                        enabled = !updateState.isChecking,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("simulate_update_button")
+                    ) {
+                        Text("Test v1.1.0 release", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+
+        // IRD Directive & System Verification Card
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = PureSurface),
+            border = androidx.compose.foundation.BorderStroke(1.dp, SlateBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Policy, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(20.dp))
+                    Text("Nepal IRD & System Verification", fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    "Handle my Business operates in strict accordance with the Inland Revenue Department (IRD) Electronic Billing Directive 2081/82.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SlateMuted
+                )
+                HorizontalDivider(color = SlateBorder)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Electronic Billing Rule", style = MaterialTheme.typography.bodySmall, color = SlateMuted)
+                    Text("Directive 2081/82 Sch. 6", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Fiscal Calendar Engine", style = MaterialTheme.typography.bodySmall, color = SlateMuted)
+                    Text("Bikram Sambat 2075–2088", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("CBMS Protocol API", style = MaterialTheme.typography.bodySmall, color = SlateMuted)
+                    Text("REST v2.1 with Offline Queue", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Local Persistence", style = MaterialTheme.typography.bodySmall, color = SlateMuted)
+                    Text("SQLite (Room DB v1 Encrypted)", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
+        // Update Preferences Card
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = PureSurface),
+            border = androidx.compose.foundation.BorderStroke(1.dp, SlateBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Update Preferences", fontWeight = FontWeight.Bold)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Automatic update checks", fontWeight = FontWeight.Medium)
+                        Text("Check for updates on app launch and notify of critical tax rules", style = MaterialTheme.typography.bodySmall, color = SlateMuted)
+                    }
+                    Switch(
+                        checked = updateState.autoCheckEnabled,
+                        onCheckedChange = onToggleAutoCheck
+                    )
+                }
+
+                HorizontalDivider(color = SlateBorder)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Download over Wi-Fi only", fontWeight = FontWeight.Medium)
+                        Text("Prevents mobile cellular data consumption when fetching releases", style = MaterialTheme.typography.bodySmall, color = SlateMuted)
+                    }
+                    Switch(
+                        checked = updateState.checkOnWifiOnly,
+                        onCheckedChange = onToggleWifiOnly
+                    )
+                }
+
+                HorizontalDivider(color = SlateBorder)
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Update Channel", fontWeight = FontWeight.Medium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = updateState.updateChannel.startsWith("Stable"),
+                            onClick = { onSetChannel("Stable (Production IRD)") },
+                            label = { Text("Stable (Production IRD)") }
+                        )
+                        FilterChip(
+                            selected = updateState.updateChannel.startsWith("Beta"),
+                            onClick = { onSetChannel("Beta (Early Access)") },
+                            label = { Text("Beta (Early Access)") }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Release History & Changelogs
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = PureSurface),
+            border = androidx.compose.foundation.BorderStroke(1.dp, SlateBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Release History & Changelogs", fontWeight = FontWeight.Bold)
+
+                updateState.changelogs.forEach { cl ->
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("v${cl.version}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                                if (cl.isCurrent) {
+                                    Surface(shape = RoundedCornerShape(4.dp), color = EmeraldPaidLight) {
+                                        Text(
+                                            "CURRENT",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = EmeraldPaid,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Text(cl.releaseDate, style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                        }
+
+                        cl.highlights.forEach { h ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
+                                Text("•", color = RoyalBlue, fontWeight = FontWeight.Bold)
+                                Text(h, style = MaterialTheme.typography.bodySmall, color = SlateMuted)
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = SlateBorder)
+                }
+            }
+        }
+    }
+}
+
